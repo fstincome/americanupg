@@ -1,4 +1,8 @@
 import { useState, useMemo } from "react";
+import { exportStatisticsExcel } from "@/lib/stats-export";
+import { Button } from "@/components/ui/button";
+import { FileSpreadsheet } from "lucide-react";
+import { toast } from "sonner";
 import { useVisitors, useVisits, ROOM_LABELS, computeOccupancy } from "@/lib/supabase-store";
 import type { Visit, RoomType } from "@/lib/supabase-store";
 import { supabase } from "@/integrations/supabase/client";
@@ -62,6 +66,7 @@ export default function Statistics() {
   const { data: visitors = [] } = useVisitors();
   const { data: visits = [] } = useVisits();
 
+  const [exporting, setExporting] = useState(false);
   const [period, setPeriod] = useState<Period>("week");
   const [selectedMonth, setSelectedMonth] = useState(() => {
     const now = new Date();
@@ -339,7 +344,15 @@ export default function Statistics() {
           <h1 className="page-title">Statistics</h1>
           <p className="page-subtitle">Analytics and attendance trends</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="outline" size="sm" disabled={exporting} onClick={async () => {
+            setExporting(true);
+            try { await exportStatisticsExcel(filteredVisits, periodLabel); toast.success("Excel export downloaded"); }
+            catch (e: any) { toast.error(e?.message || "Export failed"); }
+            finally { setExporting(false); }
+          }}>
+            <FileSpreadsheet className="mr-2 h-4 w-4" />{exporting ? "Exporting..." : "Export Excel"}
+          </Button>
           <Tabs value={period} onValueChange={(v) => setPeriod(v as Period)}>
             <TabsList className="rounded-xl">
               <TabsTrigger value="today" className="rounded-lg text-xs">Today</TabsTrigger>
