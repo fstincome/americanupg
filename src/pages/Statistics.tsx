@@ -18,7 +18,25 @@ import {
 import { VisitorListDialog, VisitorListItem } from "@/components/VisitorListDialog";
 
 
-type Period = "today" | "week" | "month" | "all";
+type Period = "today" | "week" | "month" | "all" | "custom";
+
+function isoDay(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function fmtIsoDay(iso: string) {
+  if (!iso) return "—";
+  const d = new Date(`${iso}T00:00:00`);
+  return isNaN(d.getTime()) ? "—" : d.toLocaleDateString("en-US", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+function customBounds(from: string, to: string): [Date, Date] | null {
+  if (!from || !to) return null;
+  const a = new Date(`${from}T00:00:00`);
+  const b = new Date(`${to}T23:59:59.999`);
+  if (isNaN(a.getTime()) || isNaN(b.getTime())) return null;
+  return a <= b ? [a, b] : [b, a];
+}
 
 function getStartDate(period: Period): Date | null {
   const now = new Date();
@@ -72,6 +90,12 @@ export default function Statistics() {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   });
+  const [customRange, setCustomRange] = useState(() => {
+    const to = new Date();
+    const from = new Date();
+    from.setDate(from.getDate() - 6);
+    return { from: isoDay(from), to: isoDay(to) };
+  });
 
   // Program attendance data
   const { data: allSessions = [] } = useQuery({
@@ -105,12 +129,33 @@ export default function Statistics() {
     if (period === "month" && selectedMonth) {
       return visits.filter((v) => v.timestamp.startsWith(selectedMonth));
     }
+    if (period === "custom") {
+      const bounds = customBounds(customRange.from, customRange.to);
+      if (!bounds) return [];
+      const [start, end] = bounds;
+      return visits.filter((v) => {
+        const d = new Date(v.timestamp);
+        return d >= start && d <= end;
+      });
+    }
     const start = getStartDate(period);
     if (!start) return visits;
     return visits.filter((v) => new Date(v.timestamp) >= start);
-  }, [visits, period, selectedMonth]);
+  }, [visits, period, selectedMonth, customRange]);
 
   const prevPeriodVisits = useMemo(() => {
+    if (period === "custom") {
+      const bounds = customBounds(customRange.from, customRange.to);
+      if (!bounds) return [];
+      const [start, end] = bounds;
+      const span = end.getTime() - start.getTime();
+      const prevEnd = new Date(start.getTime() - 1);
+      const prevStart = new Date(prevEnd.getTime() - span);
+      return visits.filter((v) => {
+        const d = new Date(v.timestamp);
+        return d >= prevStart && d <= prevEnd;
+      });
+    }
     const range = getPreviousPeriodStart(period);
     if (!range) return [];
     const [start, end] = range;
@@ -118,7 +163,7 @@ export default function Statistics() {
       const d = new Date(v.timestamp);
       return d >= start && d < end;
     });
-  }, [visits, period]);
+  }, [visits, period, customRange]);
 
   const checkIns = filteredVisits.filter((v) => v.action === "check_in");
   const checkOuts = filteredVisits.filter((v) => v.action === "check_out");
@@ -162,6 +207,17 @@ export default function Statistics() {
 
   // Program attendance filtered by period
   const filteredSessionIds = useMemo(() => {
+    if (period === "custom") {
+      const bounds = customBounds(customRange.from, customRange.to);
+      if (!bounds) return [];
+      const [start, end] = bounds;
+      return allSessions
+        .filter(s => {
+          const d = new Date(`${s.session_date}T00:00:00`);
+          return d >= start && d <= end;
+        })
+        .map(s => s.id);
+    }
     const start = period === "month" && selectedMonth ? null : getStartDate(period);
     return allSessions
       .filter(s => {
@@ -170,7 +226,7 @@ export default function Statistics() {
         return new Date(s.session_date) >= start;
       })
       .map(s => s.id);
-  }, [allSessions, period, selectedMonth]);
+  }, [allSessions, period, selectedMonth, customRange]);
 
   const filteredProgAttendance = useMemo(() => {
     const ids = new Set(filteredSessionIds);
@@ -335,7 +391,12 @@ export default function Statistics() {
   }, [visits]);
 
   const tooltipStyle = { borderRadius: "12px", border: "none", boxShadow: "0 10px 25px -5px rgb(0 0 0 / 0.1)" };
-  const periodLabel = period === "today" ? "today" : period === "week" ? "this week" : period === "month" ? "this month" : "all time";
+  const periodLabel =
+    period === "today" ? "today"
+    : period === "week" ? "this week"
+    : period === "month" ? "this month"
+    : period === "custom" ? `from ${fmtIsoDay(customRange.from)} to ${fmtIsoDay(customRange.to)}`
+    : "all time";
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -358,9 +419,36 @@ export default function Statistics() {
               <TabsTrigger value="today" className="rounded-lg text-xs">Today</TabsTrigger>
               <TabsTrigger value="week" className="rounded-lg text-xs">Week</TabsTrigger>
               <TabsTrigger value="month" className="rounded-lg text-xs">Month</TabsTrigger>
+              <TabsTrigger value="custom" className="rounded-lg text-xs">Custom</TabsTrigger>
               <TabsTrigger value="all" className="rounded-lg text-xs">All</TabsTrigger>
             </TabsList>
           </Tabs>
+          {period === "custom" && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card/60 px-3 py-1.5">
+              <label className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground" htmlFor="stats-from">
+                From
+              </label>
+              <input
+                id="stats-from"
+                type="date"
+                value={customRange.from}
+                max={customRange.to}
+                onChange={(e) => setCustomRange((r) => ({ ...r, from: e.target.value }))}
+                className="h-8 w-[150px] rounded-lg border border-input bg-background px-2 text-xs"
+              />
+              <label className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground" htmlFor="stats-to">
+                To
+              </label>
+              <input
+                id="stats-to"
+                type="date"
+                value={customRange.to}
+                min={customRange.from}
+                onChange={(e) => setCustomRange((r) => ({ ...r, to: e.target.value }))}
+                className="h-8 w-[150px] rounded-lg border border-input bg-background px-2 text-xs"
+              />
+            </div>
+          )}
           {period === "month" && (
             <Select value={selectedMonth} onValueChange={setSelectedMonth}>
               <SelectTrigger className="w-[140px] rounded-xl h-9 text-xs">
